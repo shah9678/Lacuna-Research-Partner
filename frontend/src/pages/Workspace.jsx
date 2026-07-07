@@ -6,7 +6,7 @@ import SimChart from "../components/viz/SimChart";
 import { api } from "../api/client";
 import { useAuth } from "../store/AuthContext";
 
-const STEPS = ["Discover", "Ingest", "Map gaps", "Hypothesize", "Design", "Simulate", "Explain"];
+const STEPS = ["Discover", "Ingest", "Map gaps", "Hypothesize", "Design", "Simulate", "Explain", "Draft"];
 
 export default function Workspace() {
   const { id } = useParams();
@@ -24,6 +24,7 @@ export default function Workspace() {
   const [busy, setBusy] = useState("");
 
   const [chosenHyp, setChosenHyp] = useState(null);
+  const [draftFormat, setDraftFormat] = useState("grant_aims");
 
   const load = () => api.getProject(pid).then(setProject);
   useEffect(() => {
@@ -314,6 +315,31 @@ export default function Workspace() {
               <ExplainView data={artifacts.explain_findings} />
             )}
           </Panel>
+
+          {/* ---- Draft a document (Output Mode) ---- */}
+          <Panel step="08" title="Draft a document" cost={costs.draft_output} wide
+                 action={artifacts.gap_analysis && (
+                   <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                     <select value={draftFormat} onChange={(e) => setDraftFormat(e.target.value)}
+                             style={{ background: "var(--inset)", color: "var(--ink)",
+                                      border: "1px solid var(--line)", borderRadius: 8,
+                                      padding: "8px 10px", fontFamily: "var(--font-mono)", fontSize: 12 }}>
+                       <option value="grant_aims">Grant — Specific Aims</option>
+                       <option value="related_work">Paper — Related Work</option>
+                       <option value="prereg">Preregistration</option>
+                     </select>
+                     <button className="btn btn-primary" disabled={busy}
+                             onClick={() => run("draft", () => api.draft(pid, draftFormat))}>
+                       {busy === "draft" ? "Drafting…" : "Draft"}
+                     </button>
+                   </div>
+                 )}>
+            {!artifacts.draft_output ? (
+              <Empty>Map the gaps first, then turn this project into a fundable document — a Specific Aims page, a Related Work section, or a preregistration, grounded in your corpus.</Empty>
+            ) : (
+              <DraftView data={artifacts.draft_output} />
+            )}
+          </Panel>
         </div>
       </main>
     </>
@@ -321,9 +347,9 @@ export default function Workspace() {
 }
 
 /* ---------- small building blocks ---------- */
-function Panel({ step, title, cost, action, children }) {
+function Panel({ step, title, cost, action, wide, children }) {
   return (
-    <section className="card" style={{ gridColumn: title === "Discover" ? "1 / -1" : "auto" }}>
+    <section className="card" style={{ gridColumn: (wide || title === "Discover") ? "1 / -1" : "auto" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
         <div style={{ display: "flex", alignItems: "baseline", gap: 12 }}>
           <span className="mono" style={{ fontSize: 12, color: "var(--teal)" }}>{step}</span>
@@ -404,6 +430,72 @@ function ExplainView({ data }) {
         {(data.next_steps || []).map((s, i) => <li key={i} style={{ marginBottom: 4 }}>{s}</li>)}
       </ul>
       <span className="pill">confidence: {data.confidence}</span>
+    </div>
+  );
+}
+
+function draftToMarkdown(d) {
+  const cites = (d.citations || [])
+    .map((c) => `${c.key} ${c.authors ? c.authors + ". " : ""}${c.title}${c.year ? " (" + c.year + ")" : ""}. ${c.source || ""}`)
+    .join("\n");
+  return `# ${d.title}\n\n` +
+    (d.sections || []).map((s) => `## ${s.heading}\n\n${s.body}`).join("\n\n") +
+    (cites ? `\n\n## References\n\n${cites}` : "") +
+    (d.notes ? `\n\n---\n*${d.notes}*` : "");
+}
+
+function DraftView({ data }) {
+  const [copied, setCopied] = useState(false);
+  const md = draftToMarkdown(data);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(md); setCopied(true); setTimeout(() => setCopied(false), 1600); }
+    catch { /* clipboard unavailable */ }
+  };
+  const download = () => {
+    const blob = new Blob([md], { type: "text/markdown" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = (data.title || "draft").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60) + ".md";
+    a.click(); URL.revokeObjectURL(url);
+  };
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+        <div>
+          <div style={{ fontFamily: "var(--font-display)", fontSize: 18 }}>{data.title}</div>
+          <div className="mono dim" style={{ fontSize: 11, marginTop: 3 }}>
+            {data.word_count} words · {(data.citations || []).length} sources cited
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="btn btn-ghost" onClick={copy}>{copied ? "Copied ✓" : "Copy markdown"}</button>
+          <button className="btn btn-ghost" onClick={download}>Download .md</button>
+        </div>
+      </div>
+      {(data.sections || []).map((s, i) => (
+        <div key={i} style={{ marginBottom: 16 }}>
+          <div style={{ fontFamily: "var(--font-display)", fontSize: 14, color: "var(--teal)", marginBottom: 5 }}>
+            {s.heading}
+          </div>
+          <p style={{ fontSize: 13.5, lineHeight: 1.65, color: "var(--ink)" }}>{s.body}</p>
+        </div>
+      ))}
+      {(data.citations || []).length > 0 && (
+        <div style={{ borderTop: "1px solid var(--line)", paddingTop: 12, marginTop: 6 }}>
+          <div className="mono dim" style={{ fontSize: 11, marginBottom: 8 }}>REFERENCES</div>
+          {data.citations.map((c) => (
+            <div key={c.key} className="dim" style={{ fontSize: 12, marginBottom: 4 }}>
+              <span className="mono" style={{ color: "var(--ink-faint)" }}>{c.key}</span>{" "}
+              {c.authors ? c.authors + ". " : ""}{c.title}{c.year ? ` (${c.year})` : ""}
+            </div>
+          ))}
+        </div>
+      )}
+      {data.notes && (
+        <div className="mono" style={{ fontSize: 11, color: "var(--amber)", marginTop: 12 }}>
+          {data.notes}
+        </div>
+      )}
     </div>
   );
 }

@@ -17,10 +17,14 @@ research-partner/
 
 ## The research loop
 
-`Discover → Ingest → Map gaps → Hypothesize → Design → Simulate → Explain`
+`Discover → Ingest → Map gaps → Hypothesize → Design → Simulate → Explain → Draft`
 
 Each step is a metered API call, persisted as an artifact on a project, and rendered
 in the workspace. The gap map and simulation are interactive SVG visualizations.
+
+**Output Mode** (the final step) turns the whole project into a fundable document —
+an NSF-style Specific Aims page, a Related Work section, or a preregistration —
+grounded in the ingested corpus, with copy/download as Markdown. 25 credits.
 
 ## Quick start
 

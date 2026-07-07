@@ -64,6 +64,8 @@ export const api = {
   simulate: (project_id, experiment) =>
     request("/research/simulate", { method: "POST", body: { project_id, experiment } }),
   explain: (project_id) => request("/research/explain", { method: "POST", body: { project_id } }),
+  draft: (project_id, format) =>
+    request("/research/draft", { method: "POST", body: { project_id, format } }),
 };
 
 export function setToken(t) {

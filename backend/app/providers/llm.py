@@ -178,6 +178,87 @@ class StubReasoningProvider:
             "confidence": "moderate (simulation-backed, not yet empirical)",
         }
 
+    async def draft_output(self, fmt: str, question: str, papers: list[dict],
+                           artifacts: dict) -> dict:
+        """Compose a document from the project's actual artifacts. Formats:
+        grant_aims (NSF-style Specific Aims), related_work, prereg."""
+        gaps = (artifacts.get("gap_analysis") or {}).get("gaps", [])
+        hyps = (artifacts.get("hypothesis_gen") or {}).get("hypotheses", [])
+        exp = (artifacts.get("experiment_design") or {})
+        sim = (artifacts.get("simulation_run") or {})
+        expl = (artifacts.get("explain_findings") or {})
+        cites = [{"key": f"[{i+1}]", "title": p.get("title", ""),
+                  "authors": ", ".join(str(p.get("authors") or "").split(", ")[:3]),
+                  "year": p.get("year", ""), "source": p.get("source", "arxiv")}
+                 for i, p in enumerate(papers)]
+        ck = " ".join(c["key"] for c in cites[:4]) or "[1]"
+
+        if fmt == "related_work":
+            sections = [
+                {"heading": "Related Work",
+                 "body": f"Work addressing \"{question}\" spans {len(papers)} recent studies "
+                         f"{ck}. " + " ".join(
+                             f"{c['key']} {c['title'][:80]} ({c['year']}) establishes part of the current picture."
+                             for c in cites[:5])},
+                {"heading": "What Remains Open",
+                 "body": " ".join(f"{g.get('title','A gap')} — {g.get('why','')}"
+                                   for g in gaps[:3]) or
+                         "The corpus converges on shared assumptions that remain untested."},
+                {"heading": "Positioning of This Work",
+                 "body": "In contrast to the studies above, this work directly targets the "
+                         "identified gap" + (f": {hyps[0].get('statement','')}" if hyps else ".")},
+            ]
+            title = f"Related Work: {question[:70]}"
+        elif fmt == "prereg":
+            d = exp.get("design", {})
+            sections = [
+                {"heading": "Study Information",
+                 "body": f"Working title: Testing \"{exp.get('hypothesis', question)[:120]}\". "
+                         "This document preregisters hypotheses, design, and analysis before data collection."},
+                {"heading": "Hypotheses",
+                 "body": exp.get("hypothesis") or (hyps[0].get("statement") if hyps else question)},
+                {"heading": "Design",
+                 "body": f"Type: {d.get('type','controlled comparison')}. "
+                         f"Independent variables: {', '.join(d.get('independent_vars', ['condition']))}. "
+                         f"Dependent variables: {', '.join(d.get('dependent_vars', ['primary outcome']))}. "
+                         f"Conditions: {', '.join(map(str, d.get('conditions', [])))[:300] or 'see protocol'}. "
+                         f"Planned sample size: {d.get('sample_size','power analysis pending')}."},
+                {"heading": "Analysis Plan",
+                 "body": f"Primary metrics: {', '.join(d.get('metrics', ['effect size with CI']))}. "
+                         f"Confounds addressed: {', '.join(d.get('confounds_addressed', ['randomization']))}. "
+                         "All exclusions and deviations will be reported."},
+                {"heading": "Prior Simulation",
+                 "body": (sim.get("finding") or "No simulation run yet.") + " " + (sim.get("caveat") or "")},
+            ]
+            title = "Preregistration Draft"
+        else:  # grant_aims
+            aims = []
+            for i, h in enumerate(hyps[:3]):
+                aims.append({"heading": f"Aim {i+1}: {h.get('statement','')[:90]}",
+                             "body": f"Rationale: {h.get('rationale','Targets an identified gap.')} "
+                                     f"Approach: {exp.get('design',{}).get('type','a controlled experiment')} "
+                                     f"with metrics {', '.join(exp.get('design',{}).get('metrics', ['accuracy']))}."})
+            if not aims:
+                aims = [{"heading": "Aim 1: Characterize the identified gap",
+                         "body": "Run the gap analysis loop to convert the open question into testable aims."}]
+            sections = ([{"heading": "Background and Significance",
+                          "body": f"Despite substantial progress {ck}, the literature on "
+                                  f"\"{question}\" leaves critical questions unmeasured. "
+                                  + (f"In particular: {gaps[0].get('title','')} — {gaps[0].get('why','')}" if gaps else "")}]
+                        + aims +
+                        [{"heading": "Expected Outcomes and Impact",
+                          "body": (expl.get("headline") or sim.get("finding") or
+                                   "The proposed aims will produce the first direct measurement of the gap.")
+                                  + " Success will establish which regime the effect holds in and "
+                                    "deliver preregistered, reproducible evidence."}])
+            title = f"Specific Aims: {question[:70]}"
+
+        body_words = sum(len(sec["body"].split()) for sec in sections)
+        return {"format": fmt, "title": title, "sections": sections, "citations": cites,
+                "word_count": body_words,
+                "notes": "Draft assembled from your project's artifacts — review every claim "
+                         "before submission; you are the author of record."}
+
 
 # ---------------------------------------------------------------------------
 # Anthropic reasoning — real thinking via Claude
@@ -248,6 +329,19 @@ class AnthropicReasoningProvider:
             f"Artifacts: {json.dumps(artifacts)[:2500]}",
         )
         return out or await self._stub.explain_findings(artifacts)
+
+    async def draft_output(self, fmt, question, papers, artifacts):
+        corpus = "\n".join(f"- {p.get('title','')} ({p.get('year','')})" for p in papers[:20])
+        out = self._ask_json(
+            "You draft rigorous research documents. Format '" + fmt + "' means: "
+            "grant_aims=NSF-style Specific Aims page; related_work=related-work section "
+            "with bracketed citations; prereg=preregistration. Ground every claim in the "
+            "provided artifacts; never invent citations. Return JSON: {format,title,"
+            "sections:[{heading,body}],citations:[{key,title,authors,year,source}],"
+            "word_count,notes}.",
+            f"Question: {question}\nPapers:\n{corpus}\nArtifacts: {json.dumps(artifacts)[:3500]}",
+        )
+        return out or await self._stub.draft_output(fmt, question, papers, artifacts)
 
 
 def get_reasoning_provider():

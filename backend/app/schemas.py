@@ -87,3 +87,8 @@ class SimulateIn(BaseModel):
 
 class ExplainIn(BaseModel):
     project_id: int
+
+
+class DraftIn(BaseModel):
+    project_id: int
+    format: str = "grant_aims"  # grant_aims | related_work | prereg

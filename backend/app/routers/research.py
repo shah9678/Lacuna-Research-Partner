@@ -10,7 +10,7 @@ from ..database import get_db
 from ..models import Artifact, Paper, Project, User
 from ..providers import ArxivProvider, get_reasoning_provider, get_search_provider
 from ..schemas import (
-    ExperimentIn, ExplainIn, GapIn, HypothesisIn, IngestIn,
+    DraftIn, ExperimentIn, ExplainIn, GapIn, HypothesisIn, IngestIn,
     ProjectIn, ProjectOut, SearchIn, SimulateIn,
 )
 
@@ -168,4 +168,29 @@ async def explain(body: ExplainIn, user: User = Depends(get_current_user), db: S
     artifacts = [a.payload for a in sorted(proj.artifacts, key=lambda x: x.id)]
     result = await get_reasoning_provider().explain_findings(artifacts)
     _save(db, proj.id, "explain_findings", result)
+    return {"result": result, "credits": user.credits}
+
+# --- Draft a document (Output Mode) ---
+_DRAFT_FORMATS = {"grant_aims", "related_work", "prereg"}
+
+
+@router.post("/draft")
+async def draft(body: DraftIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if body.format not in _DRAFT_FORMATS:
+        raise HTTPException(422, f"format must be one of {sorted(_DRAFT_FORMATS)}")
+    proj = _project(db, user, body.project_id)
+    if not any(a.kind == "gap_analysis" for a in proj.artifacts):
+        raise HTTPException(400, "Run at least the gap analysis before drafting a document.")
+    charge(db, user, "draft_output", detail=f"{body.format} · {proj.title[:40]}")
+    papers = [
+        {"external_id": p.external_id, "title": p.title, "authors": p.authors or "",
+         "year": p.year, "source": p.source, "abstract": (p.abstract or "")[:400]}
+        for p in proj.papers
+    ]
+    latest = {}
+    for a in sorted(proj.artifacts, key=lambda x: x.id):
+        latest[a.kind] = a.payload  # last one of each kind wins
+    result = await get_reasoning_provider().draft_output(
+        body.format, proj.question or proj.title, papers, latest)
+    _save(db, proj.id, "draft_output", result)
     return {"result": result, "credits": user.credits}

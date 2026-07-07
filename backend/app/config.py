@@ -49,6 +49,7 @@ ACTION_COSTS: dict[str, int] = {
     "experiment_design": 12,  # design an experiment / protocol
     "simulation_run": 15,     # run a simulation
     "explain_findings": 5,    # plain-language synthesis
+    "draft_output": 25,       # turn the project into a fundable document
 }
 
 # Human-readable labels for the UI.

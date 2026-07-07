@@ -1,9 +1,9 @@
 import { Link } from "react-router-dom";
 import { useEffect, useState } from "react";
 import Nav from "../components/Nav";
+import Logo from "../components/Logo";
 import Constellation from "../components/viz/Constellation";
 import { api } from "../api/client";
-import Logo from "../components/Logo";
 
 const LOOP = [
   { k: "Discover", d: "Sweep arXiv and the open web for the work that actually bears on your question — not ten blue links, a working corpus." },
