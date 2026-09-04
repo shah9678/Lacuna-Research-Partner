@@ -1,11 +1,33 @@
+# --- API ---
 fastapi==0.115.0
 uvicorn[standard]==0.30.6
 pydantic==2.9.2
 pydantic-settings==2.5.2
 email-validator==2.2.0
-SQLAlchemy==2.0.35
 PyJWT==2.9.0
 httpx==0.27.2
 python-multipart==0.0.12
-# Optional: real LLM reasoning. Uncomment to enable the Anthropic provider.
-# anthropic==0.39.0
+
+# --- The computational core ---
+# Not optional. The gap map and the power analysis are the product; without
+# these the app has nothing to sell that a search engine does not already do.
+numpy>=1.26
+scipy>=1.11
+scikit-learn>=1.4
+
+# --- Reasoning (optional) ---
+# Discovery, the gap map and the power analysis all run without a key.
+# Only the written interpretation needs one of these; install whichever
+# provider LLM_PROVIDER selects.
+anthropic>=0.40
+openai>=1.50
+
+# --- Dense embeddings (optional but recommended) ---
+# Fixes the gap map's biggest weakness: TF-IDF cannot see that two papers say
+# the same thing in different words. Uncomment and set EMBEDDING_PROVIDER=voyage.
+# voyageai>=0.5
+
+# --- Development ---
+pytest>=8.0
+pytest-asyncio>=0.23
+ruff>=0.6

@@ -1,96 +1,130 @@
 import { useState } from "react";
-import { useNavigate, useSearchParams, Link } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import Nav from "../components/Nav";
+import StaticGapMap from "../components/viz/StaticGapMap";
+import { ActionButton } from "../components/ui";
 import { useAuth } from "../store/AuthContext";
-import Logo from "../components/Logo";
+import { useToast } from "../components/Toast";
 
+const MIN_PASSWORD = 10;
+
+/**
+ * Sign-in sits beside the live map rather than on an empty page. It costs
+ * nothing and it means the last thing someone sees before creating an account
+ * is the product working.
+ */
 export default function Auth() {
   const [params] = useSearchParams();
-  const [mode, setMode] = useState(params.get("mode") === "signup" ? "signup" : "login");
+  const signup = params.get("mode") === "signup";
+  const { login, signup: doSignup } = useAuth();
+  const navigate = useNavigate();
+  const toast = useToast();
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
-  const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const { login, signup } = useAuth();
-  const navigate = useNavigate();
+  const [err, setErr] = useState("");
+
+  const tooShort = signup && password.length > 0 && password.length < MIN_PASSWORD;
 
   const submit = async (e) => {
     e.preventDefault();
-    setErr(""); setBusy(true);
+    setErr("");
+    if (tooShort) return;
+    setBusy(true);
     try {
-      if (mode === "signup") await signup(email, password, name);
-      else await login(email, password);
+      if (signup) {
+        await doSignup(email, password, name);
+        toast.ok("Welcome to Lacuna", "200 credits added. Power analysis is free forever.");
+      } else {
+        await login(email, password);
+      }
       navigate("/app");
-    } catch (e) {
-      setErr(e.message || "Something went wrong.");
+    } catch (e2) {
+      setErr(e2.message || "Something went wrong.");
     } finally {
       setBusy(false);
     }
   };
 
-  const signup_ = mode === "signup";
-
   return (
-    <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24 }}>
-      <div style={{ width: "100%", maxWidth: 420 }}>
-        <div style={{ marginBottom: 28, display: "flex", justifyContent: "center" }}>
-          <Logo />
-        </div>
-        <div className="card" style={{ padding: 30 }}>
-          <h2 style={{ fontSize: 26, marginBottom: 6 }}>
-            {signup_ ? "Start your first project" : "Welcome back"}
-          </h2>
-          <p className="dim" style={{ fontSize: 14, marginBottom: 22 }}>
-            {signup_ ? "50 credits on the house — enough to map a small corpus." : "Pick up where the question left off."}
-          </p>
-
-          <form onSubmit={submit}>
-            {signup_ && (
-              <div style={{ marginBottom: 14 }}>
-                <label>Name</label>
-                <input value={name} onChange={(e) => setName(e.target.value)}
-                       placeholder="Ada Lovelace" />
-              </div>
-            )}
-            <div style={{ marginBottom: 14 }}>
-              <label>Email</label>
-              <input type="email" required value={email}
-                     onChange={(e) => setEmail(e.target.value)} placeholder="you@lab.edu" />
+    <>
+      <Nav />
+      <main className="container" style={{ paddingBlock: "var(--s12) var(--s16)" }}>
+        <div className="grid stack-md" style={{
+          gridTemplateColumns: "minmax(0,420px) minmax(0,1fr)",
+          gap: "var(--s12)", alignItems: "center",
+        }}>
+          <div className="fade-up">
+            <div className="eyebrow" style={{ marginBottom: 10 }}>
+              {signup ? "Create an account" : "Welcome back"}
             </div>
-            <div style={{ marginBottom: 18 }}>
-              <label>Password</label>
-              <input type="password" required value={password}
-                     onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
-            </div>
+            <h1 className="h-sect" style={{ marginBottom: "var(--s3)" }}>
+              {signup ? "Start with 200 credits" : "Sign in"}
+            </h1>
+            <p className="dim" style={{ fontSize: "var(--t-base)", marginBottom: "var(--s6)" }}>
+              {signup
+                ? "No card. Enough to map a real 40-paper corpus, and unlimited power analysis."
+                : "Pick up where your last map left off."}
+            </p>
 
-            {err && (
-              <div style={{ color: "var(--danger)", fontSize: 13.5, marginBottom: 14 }}>{err}</div>
-            )}
+            <form onSubmit={submit} className="card">
+              {signup && (
+                <label style={{ display: "block", marginBottom: "var(--s4)" }}>
+                  <span className="field-label">Name (optional)</span>
+                  <input value={name} onChange={(e) => setName(e.target.value)}
+                         placeholder="Ada Lovelace" autoComplete="name" />
+                </label>
+              )}
+              <label style={{ display: "block", marginBottom: "var(--s4)" }}>
+                <span className="field-label">Email</span>
+                <input type="email" required value={email} autoFocus
+                       autoComplete="email"
+                       onChange={(e) => setEmail(e.target.value)} placeholder="you@lab.edu" />
+              </label>
+              <label style={{ display: "block", marginBottom: "var(--s5)" }}>
+                <span className="field-label">Password</span>
+                <input type="password" required value={password}
+                       minLength={signup ? MIN_PASSWORD : undefined}
+                       autoComplete={signup ? "new-password" : "current-password"}
+                       onChange={(e) => setPassword(e.target.value)} placeholder="••••••••••" />
+                {signup && (
+                  <span className="mono" style={{
+                    fontSize: "var(--t-xs)", marginTop: 6, display: "block",
+                    color: tooShort ? "var(--amber)" : "var(--ink-faint)",
+                  }}>
+                    at least {MIN_PASSWORD} characters
+                    {password.length > 0 && ` · ${password.length}`}
+                  </span>
+                )}
+              </label>
 
-            <button className="btn btn-primary" disabled={busy}
-                    style={{ width: "100%", justifyContent: "center" }}>
-              {busy ? "One moment…" : signup_ ? "Create account" : "Sign in"}
-            </button>
-          </form>
+              {err && (
+                <div className="note note-danger" style={{ marginBottom: "var(--s4)", fontSize: "var(--t-base)" }}>
+                  {err}
+                </div>
+              )}
 
-          <div style={{ marginTop: 18, fontSize: 13.5 }} className="dim">
-            {signup_ ? "Already have an account? " : "New here? "}
-            <button
-              onClick={() => { setMode(signup_ ? "login" : "signup"); setErr(""); }}
-              style={{ background: "none", border: "none", color: "var(--teal)",
-                       cursor: "pointer", font: "inherit", padding: 0 }}>
-              {signup_ ? "Sign in" : "Create one"}
-            </button>
+              <ActionButton className="btn btn-primary btn-block" busy={busy}
+                            busyLabel={signup ? "Creating…" : "Signing in…"} disabled={tooShort}>
+                {signup ? "Create account" : "Sign in"}
+              </ActionButton>
+            </form>
+
+            <p className="dim" style={{ marginTop: "var(--s5)", fontSize: "var(--t-base)" }}>
+              {signup ? "Already have an account? " : "No account yet? "}
+              <Link to={signup ? "/auth" : "/auth?mode=signup"} style={{ color: "var(--teal)" }}>
+                {signup ? "Sign in" : "Start free"}
+              </Link>
+            </p>
+          </div>
+
+          <div className="hide-md fade-up" style={{ animationDelay: "100ms" }}>
+            <StaticGapMap height={420} />
           </div>
         </div>
-
-        <div className="mono" style={{ textAlign: "center", marginTop: 18, fontSize: 12, color: "var(--ink-faint)" }}>
-          demo login — demo@lacuna.ai / research
-        </div>
-        <div style={{ textAlign: "center", marginTop: 10 }}>
-          <Link to="/" className="dim mono" style={{ fontSize: 12 }}>← back to home</Link>
-        </div>
-      </div>
-    </div>
+      </main>
+    </>
   );
 }
