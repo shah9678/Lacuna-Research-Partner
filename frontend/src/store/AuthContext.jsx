@@ -35,6 +35,24 @@ export function AuthProvider({ children }) {
     await refresh();
   };
 
+  // DEMO MODE: name-only entry. Silently creates (or reuses) a throwaway account
+  // per browser so people can try the product without real credentials.
+  const demoLogin = async (name) => {
+    const KEY = "lacuna_demo_creds";
+    let creds = null;
+    try { creds = JSON.parse(localStorage.getItem(KEY)); } catch (_) {}
+    if (creds && creds.name === name) {
+      try {
+        await login(creds.email, creds.password);
+        return;
+      } catch (_) { /* account gone (db reset) — make a fresh one below */ }
+    }
+    const id = Math.random().toString(36).slice(2, 10);
+    creds = { name, email: `guest-${id}@demo.lacuna.ai`, password: `demo-${id}-${Date.now()}` };
+    await signup(creds.email, creds.password, name);
+    localStorage.setItem(KEY, JSON.stringify(creds));
+  };
+
   const logout = () => {
     setToken(null);
     setUser(null);
@@ -45,7 +63,7 @@ export function AuthProvider({ children }) {
     setUser((u) => (u ? { ...u, credits } : u));
 
   return (
-    <AuthCtx.Provider value={{ user, loading, login, signup, logout, refresh, setCredits }}>
+    <AuthCtx.Provider value={{ user, loading, login, signup, demoLogin, logout, refresh, setCredits }}>
       {children}
     </AuthCtx.Provider>
   );

@@ -1,284 +1,137 @@
 import { useEffect, useState } from "react";
 import Nav from "../components/Nav";
-import { ActionButton, Empty, SectionHead, SkeletonRows } from "../components/ui";
-import { useToast } from "../components/Toast";
 import { api } from "../api/client";
 import { useAuth } from "../store/AuthContext";
 
-/**
- * Billing.
- *
- * Metered actions are quoted as "base + tokens" rather than one number, because
- * one number would be a lie: interpreting a 200-paper corpus does not cost what
- * interpreting five does. The activity feed shows the token counts and the
- * dollar cost behind every metered charge, so a user who thinks a charge was
- * wrong can check it instead of taking our word.
- */
 export default function Billing() {
   const { user, setCredits, refresh } = useAuth();
-  const toast = useToast();
   const [pricing, setPricing] = useState(null);
-  const [ledger, setLedger] = useState(null);
-  const [org, setOrg] = useState(null);
+  const [ledger, setLedger] = useState([]);
   const [busy, setBusy] = useState("");
-  const [invite, setInvite] = useState("");
+  const [err, setErr] = useState("");
 
-  const loadLedger = () => api.ledger().then(setLedger).catch(() => setLedger([]));
-  const loadOrg = () => api.org().then(setOrg).catch(() => setOrg(null));
-
+  const loadLedger = () => api.ledger().then(setLedger).catch(() => {});
   useEffect(() => {
-    api.pricing().then(setPricing).catch(() => {});
+    api.pricing().then(setPricing).catch((e) => setErr(e.message));
     loadLedger();
-    loadOrg();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const guard = async (key, fn, okMsg) => {
-    setBusy(key);
-    try { await fn(); if (okMsg) toast.ok(okMsg); }
-    catch (e) { toast.error(e.message); }
+  const act = async (key, fn) => {
+    setBusy(key); setErr("");
+    try { await fn(); await loadLedger(); }
+    catch (e) { setErr(e.message || "Something went wrong."); }
     finally { setBusy(""); }
   };
+  const topup = (credits) => act("t" + credits, async () => { const u = await api.topup(credits); setCredits(u.credits); });
+  const choosePlan = (plan) => act("p" + plan, async () => { const u = await api.changePlan(plan); setCredits(u.credits); await refresh(); });
 
-  const topup = (credits, price) => guard(`t${credits}`, async () => {
-    const u = await api.topup(credits);
-    setCredits(u.credits);
-    await loadLedger();
-  }, `+${credits.toLocaleString()} credits`);
-
-  const choosePlan = (plan, name) => guard(`p${plan}`, async () => {
-    const u = await api.changePlan(plan);
-    setCredits(u.credits);
-    await Promise.all([refresh(), loadLedger(), loadOrg()]);
-  }, `Switched to ${name}`);
-
-  const spent = (ledger || []).filter((l) => l.delta < 0);
-  const totalUsd = spent.reduce((s, l) => s + (l.usd_cost || 0), 0);
+  const planName = pricing?.plans.find((p) => p.key === user?.plan)?.name || user?.plan;
+  const allowance = pricing?.plans.find((p) => p.key === user?.plan)?.monthly_credits || 50;
+  const pct = Math.min(1, (user?.credits || 0) / allowance);
 
   return (
     <>
       <Nav />
-      <main className="container" style={{ paddingBlock: "var(--s10) var(--s16)" }}>
-        <div className="eyebrow" style={{ marginBottom: 10 }}>Billing</div>
-        <div className="row gap4 wrap" style={{ alignItems: "baseline", marginBottom: 6 }}>
-          <h1 className="h-sect">Credits</h1>
-          <span className="display tnum" style={{
-            fontSize: 38, fontWeight: 700, color: "var(--teal)", lineHeight: 1,
-          }}>
-            {user?.credits?.toLocaleString?.() ?? "—"}
-          </span>
-          {org?.org && <span className="pill">shared pool · {org.org.name}</span>}
-        </div>
-        <p className="dim" style={{ marginBottom: "var(--s3)" }}>
-          Plan: <strong style={{ color: "var(--ink)" }}>{user?.plan}</strong>
-        </p>
-        <div className="note note-amber" style={{ marginBottom: "var(--s8)", maxWidth: 640 }}>
-          Payments are not wired up in this build — top-ups grant credits without charging.
-        </div>
-
-        <div className="grid stack-md" style={{
-          gridTemplateColumns: "minmax(0,1fr) 400px", gap: "var(--s8)", alignItems: "start",
+      <main className="container" style={{ padding: "40px 28px 100px" }}>
+        {/* balance hero */}
+        <section className="card glow-border fade-up between wrap" style={{
+          padding: "32px 34px", borderRadius: "var(--r-xl)", marginBottom: 36, gap: 28,
+          background: "radial-gradient(500px 220px at 90% 0%, rgba(53,224,196,.14), transparent), linear-gradient(180deg, rgba(23,32,56,.8), rgba(14,20,38,.8))",
         }}>
-          <div className="stack gap10" style={{ minWidth: 0 }}>
-            {/* ------------------------------------------------------ plans */}
-            <section>
-              <SectionHead title="Subscription" />
-              <div className="grid auto-fit-sm">
-                {(pricing?.plans ?? []).map((p) => {
-                  const current = user?.plan === p.key;
-                  return (
-                    <div key={p.key} className="card card-hover" style={{
-                      borderColor: current ? "var(--teal)" : "var(--line)",
-                      padding: "var(--s5)",
-                    }}>
-                      <h3 style={{ fontSize: "var(--t-md)" }}>{p.name}</h3>
-                      <div className="display tnum" style={{ fontSize: 28, fontWeight: 700, marginTop: 6 }}>
-                        ${p.price_usd}
-                        <span className="mono faint" style={{ fontSize: "var(--t-sm)", fontWeight: 400 }}>/mo</span>
-                      </div>
-                      <div className="mono tnum" style={{
-                        fontSize: "var(--t-sm)", color: "var(--teal)", marginTop: 4,
-                      }}>
-                        {p.monthly_credits.toLocaleString()} cr
-                      </div>
-                      <div className="mono faint" style={{
-                        fontSize: "var(--t-xs)", marginTop: 4, marginBottom: "var(--s4)", minHeight: 30,
-                      }}>
-                        {p.seats > 1 ? `${p.seats} seats · ` : ""}
-                        {p.rollover ? "rolls over" : "resets monthly"}
-                      </div>
-                      <ActionButton className={`btn btn-block btn-sm ${current ? "btn-ghost" : "btn-ghost"}`}
-                                    busy={busy === `p${p.key}`} disabled={current}
-                                    onClick={() => choosePlan(p.key, p.name)}>
-                        {current ? "current plan" : "switch"}
-                      </ActionButton>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
+          <div>
+            <span className="eyebrow">Credits</span>
+            <div className="row" style={{ alignItems: "baseline", gap: 14, marginTop: 12 }}>
+              <span className="grad-text" style={{ fontFamily: "var(--font-display)", fontSize: "clamp(56px, 8vw, 88px)", fontWeight: 700, letterSpacing: "-.05em", lineHeight: 1 }}>
+                {user?.credits ?? "—"}
+              </span>
+              <span className="dim mono" style={{ fontSize: 14 }}>credits available</span>
+            </div>
+            <div style={{ width: "min(420px, 100%)", height: 6, borderRadius: 6, background: "rgba(255,255,255,.06)", marginTop: 18 }}>
+              <div style={{ width: `${pct * 100}%`, height: "100%", borderRadius: 6, background: "var(--grad-brand)" }} />
+            </div>
+            <div className="mono faint" style={{ fontSize: 12, marginTop: 8 }}>
+              Plan: <span style={{ color: "var(--ink)" }}>{planName}</span> · {allowance.toLocaleString()} credits / month
+            </div>
+          </div>
+          <p className="dim" style={{ fontSize: 14, maxWidth: 340, margin: 0 }}>
+            Every action bills against this balance and shows its price first.
+            <span className="faint"> Payments are simulated in this demo build — nothing is charged.</span>
+          </p>
+        </section>
 
-            {/* -------------------------------------------------------- lab */}
-            {org?.org && (
-              <section>
-                <SectionHead
-                  title="Lab seats"
-                  sub={`${org.seats_used} of ${org.seats_total} seats in use. Everyone here spends from the same pool.`}
-                />
-                <div className="card card-flush" style={{ marginBottom: "var(--s4)" }}>
-                  {(org.members || []).map((m, i) => (
-                    <div key={m.id} className="between" style={{
-                      padding: "12px 16px", fontSize: "var(--t-base)",
-                      borderTop: i ? "1px solid var(--line)" : "none",
-                    }}>
-                      <span>
-                        {m.name || m.email}
-                        <span className="tag tag-quiet" style={{ marginLeft: 8 }}>{m.role}</span>
-                      </span>
-                      {m.role !== "owner" && user?.org_role === "owner" && (
-                        <button className="btn-quiet btn-sm"
-                                onClick={() => guard(`rm${m.id}`, async () => {
-                                  await api.removeMember(m.id); await loadOrg();
-                                }, "Seat removed")}>
-                          remove
-                        </button>
-                      )}
-                    </div>
-                  ))}
+        {err && <div role="alert" className="card" style={{ borderColor: "rgba(255,107,107,.4)", color: "var(--danger)", padding: "12px 16px", marginBottom: 20 }}>{err}</div>}
+
+        <div className="split-2" style={{ display: "grid", gridTemplateColumns: "1fr 380px", gap: 32, alignItems: "start" }}>
+          <div>
+            <h2 style={{ fontSize: 22, marginBottom: 16 }}>Subscription</h2>
+            <div className="grid-3" style={{ gap: 14, marginBottom: 38 }}>
+              {(pricing?.plans || [0, 1, 2]).map((p, i) => p.key ? (
+                <div key={p.key} className={"card card-hover " + (user?.plan === p.key ? "glow-border" : "")} style={{ padding: 22 }}>
+                  <div className="between" style={{ marginBottom: 8 }}>
+                    <h3 style={{ fontSize: 17 }}>{p.name}</h3>
+                    {user?.plan === p.key && <span className="tag">current</span>}
+                  </div>
+                  <div style={{ fontFamily: "var(--font-display)", fontSize: 34, fontWeight: 700, letterSpacing: "-.03em" }}>
+                    ${p.price_usd}<span className="dim mono" style={{ fontSize: 12, fontWeight: 400 }}>/mo</span>
+                  </div>
+                  <div className="mono teal" style={{ fontSize: 12, margin: "4px 0 16px" }}>{p.monthly_credits.toLocaleString()} cr / month</div>
+                  <button className={"btn btn-sm " + (user?.plan === p.key ? "btn-ghost" : "btn-primary")} style={{ width: "100%" }}
+                          disabled={!!busy || user?.plan === p.key} onClick={() => choosePlan(p.key)}>
+                    {user?.plan === p.key ? "Your plan" : busy === "p" + p.key ? <span className="spinner" /> : `Switch to ${p.name}`}
+                  </button>
                 </div>
-                {user?.org_role === "owner" && org.seats_used < org.seats_total && (
-                  <div className="row gap2">
-                    <input value={invite} onChange={(e) => setInvite(e.target.value)}
-                           placeholder="colleague@university.edu" type="email" />
-                    <ActionButton className="btn btn-ghost" busy={busy === "invite"}
-                                  disabled={!invite}
-                                  onClick={() => guard("invite", async () => {
-                                    await api.addMember(invite); setInvite(""); await loadOrg();
-                                  }, "Seat added")}>
-                      Add seat
-                    </ActionButton>
-                  </div>
-                )}
-              </section>
-            )}
+              ) : <div key={i} className="skeleton" style={{ height: 190 }} />)}
+            </div>
 
-            {/* ----------------------------------------------------- topups */}
-            <section>
-              <SectionHead title="One-time top-up" />
-              <div className="grid auto-fit-sm">
-                {(pricing?.topups ?? []).map((t) => (
-                  <div key={t.credits} className="card card-hover" style={{ padding: "var(--s5)" }}>
-                    <div className="display tnum" style={{
-                      fontSize: 26, fontWeight: 700, color: "var(--teal)",
-                    }}>
-                      +{t.credits.toLocaleString()}
-                    </div>
-                    <div className="mono faint" style={{
-                      fontSize: "var(--t-sm)", marginBottom: "var(--s4)",
-                    }}>
-                      ${t.price_usd}
-                    </div>
-                    <ActionButton className="btn btn-amber btn-block btn-sm"
-                                  busy={busy === `t${t.credits}`}
-                                  onClick={() => topup(t.credits, t.price_usd)}>
-                      Buy
-                    </ActionButton>
-                  </div>
-                ))}
-              </div>
-            </section>
+            <h2 style={{ fontSize: 22, marginBottom: 16 }}>One-time top-up</h2>
+            <div className="grid-3" style={{ gap: 14, marginBottom: 38 }}>
+              {(pricing?.topups || []).map((t) => (
+                <div key={t.credits} className="card card-hover" style={{ padding: 22 }}>
+                  <div className="amber" style={{ fontFamily: "var(--font-display)", fontSize: 32, fontWeight: 700, letterSpacing: "-.03em" }}>+{t.credits.toLocaleString()}</div>
+                  <div className="dim mono" style={{ fontSize: 12, marginBottom: 16 }}>${t.price_usd} · ${(t.price_usd / t.credits * 100).toFixed(1)}¢ per credit</div>
+                  <button className="btn btn-amber btn-sm" style={{ width: "100%" }} disabled={!!busy} onClick={() => topup(t.credits)}>
+                    {busy === "t" + t.credits ? <span className="spinner" /> : "Add credits"}
+                  </button>
+                </div>
+              ))}
+            </div>
 
-            {/* ------------------------------------------------------ rates */}
-            <section>
-              <SectionHead title="What each action costs" sub={pricing?.metering?.explanation} />
-              <div className="card card-flush">
-                {(pricing?.actions ?? []).map((a, i) => (
-                  <div key={a.key} className="between" style={{
-                    gap: "var(--s5)", padding: "13px 18px", alignItems: "flex-start",
-                    borderTop: i ? "1px solid var(--line)" : "none",
-                  }}>
-                    <span style={{ minWidth: 0 }}>
-                      <span style={{ fontSize: "var(--t-base)" }}>{a.label}</span>
-                      {a.blurb && (
-                        <span className="dim" style={{
-                          display: "block", fontSize: "var(--t-sm)", marginTop: 2,
-                        }}>
-                          {a.blurb}
-                        </span>
-                      )}
-                    </span>
-                    <span className={`tag ${a.free ? "tag-teal" : "tag-quiet"}`} style={{ flex: "none" }}>
-                      {a.free ? "free"
-                        : a.metered ? `${a.base_credits} cr + tokens`
-                        : a.per_unit_credits ? `${a.base_credits} + ${a.per_unit_credits}/${a.unit}`
-                        : `${a.base_credits} cr`}
-                    </span>
-                  </div>
-                ))}
-              </div>
-              {pricing?.metering?.model && (
-                <p className="mono faint" style={{ fontSize: "var(--t-xs)", marginTop: 10 }}>
-                  metered against {pricing.metering.model} · 1 credit = ${pricing.credit_value_usd}
-                </p>
-              )}
-            </section>
+            <h2 style={{ fontSize: 22, marginBottom: 16 }}>What each action costs</h2>
+            <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+              {(pricing?.actions || []).map((a, i) => (
+                <div key={a.key} className="between" style={{ padding: "14px 20px", borderTop: i ? "1px solid var(--line-soft)" : "none", fontSize: 14.5 }}>
+                  <span>{a.label}</span>
+                  <span className="mono teal">{a.credits} cr</span>
+                </div>
+              ))}
+            </div>
           </div>
 
-          {/* ---------------------------------------------------- activity */}
-          <aside className="card" style={{ position: "sticky", top: 90 }}>
-            <h2 style={{ fontSize: "var(--t-md)" }}>Activity</h2>
-            <p className="mono faint" style={{ fontSize: "var(--t-xs)", marginTop: 3, marginBottom: "var(--s4)" }}>
-              every metered charge shows the tokens behind it
-            </p>
-
-            {totalUsd > 0 && (
-              <div className="note note-quiet" style={{ marginBottom: "var(--s4)", fontSize: "var(--t-sm)" }}>
-                <span className="tnum">${totalUsd.toFixed(4)}</span> of provider cost across{" "}
-                <span className="tnum">{spent.length}</span> actions
-              </div>
-            )}
-
-            {ledger === null ? (
-              <SkeletonRows rows={4} height={46} />
-            ) : ledger.length === 0 ? (
-              <Empty icon="·" locked>No activity yet.</Empty>
+          {/* ledger */}
+          <div className="card" style={{ position: "sticky", top: 90, padding: 22 }}>
+            <div className="between" style={{ marginBottom: 14 }}>
+              <h3 style={{ fontSize: 18 }}>Activity</h3>
+              <span className="mono faint" style={{ fontSize: 11 }}>{ledger.length} events</span>
+            </div>
+            {ledger.length === 0 ? (
+              <p className="dim mono" style={{ fontSize: 13 }}>No activity yet — run a search to see it here.</p>
             ) : (
-              <div className="stack scroll-y" style={{ maxHeight: 540, paddingRight: 4 }}>
+              <div style={{ display: "grid", maxHeight: 520, overflow: "auto", position: "relative" }}>
                 {ledger.map((l, i) => (
-                  <div key={i} className="between" style={{
-                    gap: "var(--s3)", padding: "10px 0", alignItems: "flex-start",
-                    borderBottom: "1px solid var(--line-soft)",
-                  }}>
-                    <span style={{ minWidth: 0 }}>
-                      <span style={{ fontSize: "var(--t-base)" }}>{l.reason.replace(/_/g, " ")}</span>
-                      {l.detail && (
-                        <span className="mono faint" style={{
-                          display: "block", fontSize: "var(--t-xs)", marginTop: 1,
-                          overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-                        }}>
-                          {l.detail}
-                        </span>
-                      )}
-                      {l.input_tokens > 0 && (
-                        <span className="mono tnum" style={{
-                          display: "block", fontSize: "var(--t-xs)", color: "var(--ink-ghost)", marginTop: 2,
-                        }}>
-                          {l.input_tokens.toLocaleString()} in / {l.output_tokens.toLocaleString()} out
-                          {l.usd_cost > 0 && ` · $${l.usd_cost.toFixed(4)}`}
-                        </span>
-                      )}
+                  <div key={i} className="row" style={{ alignItems: "flex-start", gap: 12, padding: "10px 0", borderBottom: "1px solid var(--line-soft)", fontSize: 13.5 }}>
+                    <span style={{ width: 8, height: 8, borderRadius: 8, marginTop: 6, flex: "none", background: l.delta >= 0 ? "var(--teal)" : "var(--amber)" }} />
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <span style={{ display: "block" }}>{l.reason}</span>
+                      <span className="mono faint" style={{ fontSize: 11, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{l.detail}</span>
                     </span>
-                    <span className="mono tnum" style={{
-                      color: l.delta >= 0 ? "var(--teal)" : "var(--ink-dim)",
-                      whiteSpace: "nowrap", fontSize: "var(--t-sm)",
-                    }}>
+                    <span className="mono" style={{ color: l.delta >= 0 ? "var(--teal)" : "var(--amber)", whiteSpace: "nowrap" }}>
                       {l.delta >= 0 ? "+" : ""}{l.delta}
                     </span>
                   </div>
                 ))}
               </div>
             )}
-          </aside>
+          </div>
         </div>
       </main>
     </>

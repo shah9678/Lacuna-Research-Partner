@@ -1,12 +1,11 @@
-from __future__ import annotations
-
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from datetime import datetime
+from pydantic import BaseModel, EmailStr, ConfigDict, field_validator
 
 
 # --- Auth ---
 class SignupIn(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=10, max_length=200)
+    password: str
     name: str = ""
 
 
@@ -17,107 +16,85 @@ class Token(BaseModel):
 
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-    id: str
+    id: int
     email: EmailStr
-    name: str = ""
-    plan: str = "free"
-    credits: int = 0
-    org_id: str = ""
-    org_role: str = ""
+    name: str
+    plan: str
+    credits: int
 
 
+# --- Billing ---
 class LedgerOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
     delta: int
     balance_after: int
     reason: str
-    detail: str = ""
-    input_tokens: int = 0
-    output_tokens: int = 0
-    usd_cost: float = 0.0
-    model: str = ""
-    created_at: str = ""
+    detail: str
+    created_at: datetime
 
 
 class TopupIn(BaseModel):
-    credits: int
+    credits: int  # must match a configured top-up bundle
 
 
 class PlanIn(BaseModel):
     plan: str
 
 
-class OrgIn(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
-
-
-class OrgInviteIn(BaseModel):
-    email: EmailStr
-
-
 # --- Projects ---
 class ProjectIn(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
+    title: str
     question: str = ""
 
 
 class ProjectOut(BaseModel):
-    id: str
+    model_config = ConfigDict(from_attributes=True)
+    id: int
     title: str
-    question: str = ""
-    created_at: str = ""
+    question: str
+    created_at: datetime
 
 
 # --- Research ---
 class SearchIn(BaseModel):
-    query: str = Field(min_length=2, max_length=400)
-    limit: int = Field(default=15, ge=1, le=50)
+    query: str
+    limit: int = 12
+    include_web: bool = False
+    sources: list[str] | None = None  # source ids; null/empty = all enabled
+
+    @field_validator("limit")
+    @classmethod
+    def _clamp_limit(cls, v: int) -> int:
+        return max(1, min(int(v), 40))
 
 
 class IngestIn(BaseModel):
-    project_id: str
-    papers: list[dict]
-    fetch_full_text: bool = True
+    project_id: int
+    papers: list[dict]  # PaperResult dicts chosen by the user
 
 
 class GapIn(BaseModel):
-    project_id: str
-
-
-class NarrateIn(BaseModel):
-    project_id: str
+    project_id: int
 
 
 class HypothesisIn(BaseModel):
-    project_id: str
-    void_id: str = ""
+    project_id: int
 
 
 class ExperimentIn(BaseModel):
-    project_id: str
-    hypothesis: str = Field(min_length=8, max_length=2000)
+    project_id: int
+    hypothesis: str
 
 
-class PowerIn(BaseModel):
-    """Inputs to the feasibility analysis. Free to run, so no project required."""
-
-    project_id: str = ""
-    test: str = "two_sample_t"
-    effect: float = Field(default=0.5, gt=-10, lt=10)
-    power: float = Field(default=0.8, gt=0, lt=1)
-    alpha: float = Field(default=0.05, gt=0, lt=1)
-    two_sided: bool = True
-    groups: int = Field(default=3, ge=2, le=20)
-    comparisons: int = Field(default=1, ge=1, le=200)
-    cost_per_unit: float | None = Field(default=None, ge=0)
-    budget: float | None = Field(default=None, ge=0)
-    attrition: float = Field(default=0.0, ge=0, lt=1)
-    save: bool = False
+class SimulateIn(BaseModel):
+    project_id: int
+    experiment: dict
 
 
 class ExplainIn(BaseModel):
-    project_id: str
+    project_id: int
 
 
 class DraftIn(BaseModel):
-    project_id: str
-    format: str = "grant_aims"
+    project_id: int
+    format: str = "grant_aims"  # grant_aims | related_work | prereg

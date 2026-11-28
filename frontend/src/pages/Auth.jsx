@@ -1,130 +1,181 @@
 import { useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import Nav from "../components/Nav";
-import StaticGapMap from "../components/viz/StaticGapMap";
-import { ActionButton } from "../components/ui";
+import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { useAuth } from "../store/AuthContext";
-import { useToast } from "../components/Toast";
+import Logo from "../components/Logo";
+import Atlas from "../components/viz/Atlas";
 
-const MIN_PASSWORD = 10;
+// Demo mode (default ON): visitors just enter a name — no email/password.
+// Set VITE_DEMO_MODE=false in frontend/.env to bring back the real login form.
+const DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== "false";
 
-/**
- * Sign-in sits beside the live map rather than on an empty page. It costs
- * nothing and it means the last thing someone sees before creating an account
- * is the product working.
- */
 export default function Auth() {
-  const [params] = useSearchParams();
-  const signup = params.get("mode") === "signup";
-  const { login, signup: doSignup } = useAuth();
-  const navigate = useNavigate();
-  const toast = useToast();
+  return DEMO_MODE ? <DemoAuth /> : <RealAuth />;
+}
 
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+function DemoAuth() {
   const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-
-  const tooShort = signup && password.length > 0 && password.length < MIN_PASSWORD;
+  const [busy, setBusy] = useState(false);
+  const { demoLogin } = useAuth();
+  const navigate = useNavigate();
 
   const submit = async (e) => {
     e.preventDefault();
-    setErr("");
-    if (tooShort) return;
-    setBusy(true);
+    setErr(""); setBusy(true);
     try {
-      if (signup) {
-        await doSignup(email, password, name);
-        toast.ok("Welcome to Lacuna", "200 credits added. Power analysis is free forever.");
-      } else {
-        await login(email, password);
-      }
+      await demoLogin(name.trim());
       navigate("/app");
-    } catch (e2) {
-      setErr(e2.message || "Something went wrong.");
+    } catch (e) {
+      setErr(e.message === "Failed to fetch"
+        ? "Can't reach the server — is the backend running?"
+        : e.message || "Something went wrong.");
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <>
-      <Nav />
-      <main className="container" style={{ paddingBlock: "var(--s12) var(--s16)" }}>
-        <div className="grid stack-md" style={{
-          gridTemplateColumns: "minmax(0,420px) minmax(0,1fr)",
-          gap: "var(--s12)", alignItems: "center",
-        }}>
-          <div className="fade-up">
-            <div className="eyebrow" style={{ marginBottom: 10 }}>
-              {signup ? "Create an account" : "Welcome back"}
-            </div>
-            <h1 className="h-sect" style={{ marginBottom: "var(--s3)" }}>
-              {signup ? "Start with 200 credits" : "Sign in"}
-            </h1>
-            <p className="dim" style={{ fontSize: "var(--t-base)", marginBottom: "var(--s6)" }}>
-              {signup
-                ? "No card. Enough to map a real 40-paper corpus, and unlimited power analysis."
-                : "Pick up where your last map left off."}
-            </p>
+    <div className="split-2" style={{ minHeight: "100vh", display: "grid", gridTemplateColumns: "1.1fr 0.9fr" }}>
+      {/* art side */}
+      <div className="hide-md" style={{ position: "relative", borderRight: "1px solid var(--line)", overflow: "hidden",
+           background: "radial-gradient(700px 500px at 40% 40%, rgba(53,224,196,.08), transparent)" }}>
+        <div style={{ position: "absolute", inset: 0 }}><Atlas /></div>
+        <div style={{ position: "absolute", left: 40, top: 32 }}><Logo /></div>
+        <div style={{ position: "absolute", left: 40, right: 40, bottom: 44 }}>
+          <p className="serif" style={{ fontSize: 30, lineHeight: 1.25, maxWidth: 480, margin: "0 0 12px" }}>
+            “The most exciting phrase in science is not ‘Eureka!’ but ‘That's funny…’”
+          </p>
+          <span className="mono faint" style={{ fontSize: 12 }}>— often attributed to Isaac Asimov</span>
+        </div>
+      </div>
 
-            <form onSubmit={submit} className="card">
-              {signup && (
-                <label style={{ display: "block", marginBottom: "var(--s4)" }}>
-                  <span className="field-label">Name (optional)</span>
-                  <input value={name} onChange={(e) => setName(e.target.value)}
-                         placeholder="Ada Lovelace" autoComplete="name" />
-                </label>
-              )}
-              <label style={{ display: "block", marginBottom: "var(--s4)" }}>
-                <span className="field-label">Email</span>
-                <input type="email" required value={email} autoFocus
-                       autoComplete="email"
-                       onChange={(e) => setEmail(e.target.value)} placeholder="you@lab.edu" />
-              </label>
-              <label style={{ display: "block", marginBottom: "var(--s5)" }}>
-                <span className="field-label">Password</span>
-                <input type="password" required value={password}
-                       minLength={signup ? MIN_PASSWORD : undefined}
-                       autoComplete={signup ? "new-password" : "current-password"}
-                       onChange={(e) => setPassword(e.target.value)} placeholder="••••••••••" />
-                {signup && (
-                  <span className="mono" style={{
-                    fontSize: "var(--t-xs)", marginTop: 6, display: "block",
-                    color: tooShort ? "var(--amber)" : "var(--ink-faint)",
-                  }}>
-                    at least {MIN_PASSWORD} characters
-                    {password.length > 0 && ` · ${password.length}`}
-                  </span>
-                )}
-              </label>
-
-              {err && (
-                <div className="note note-danger" style={{ marginBottom: "var(--s4)", fontSize: "var(--t-base)" }}>
-                  {err}
-                </div>
-              )}
-
-              <ActionButton className="btn btn-primary btn-block" busy={busy}
-                            busyLabel={signup ? "Creating…" : "Signing in…"} disabled={tooShort}>
-                {signup ? "Create account" : "Sign in"}
-              </ActionButton>
-            </form>
-
-            <p className="dim" style={{ marginTop: "var(--s5)", fontSize: "var(--t-base)" }}>
-              {signup ? "Already have an account? " : "No account yet? "}
-              <Link to={signup ? "/auth" : "/auth?mode=signup"} style={{ color: "var(--teal)" }}>
-                {signup ? "Sign in" : "Start free"}
-              </Link>
-            </p>
+      {/* form side */}
+      <div style={{ display: "grid", placeItems: "center", padding: "40px 20px" }}>
+        <div className="fade-up" style={{ width: "100%", maxWidth: 400 }}>
+          <div className="hide-sm" style={{ marginBottom: 36 }} />
+          <div style={{ marginBottom: 30 }} className="row">
+            <span className="pill"><span className="dot dot-live" /> demo · no account needed</span>
           </div>
-
-          <div className="hide-md fade-up" style={{ animationDelay: "100ms" }}>
-            <StaticGapMap height={420} />
+          <h1 style={{ fontSize: "clamp(34px, 4vw, 46px)", marginBottom: 12 }}>
+            What should we<br /><span className="serif grad-text">call you?</span>
+          </h1>
+          <p className="dim" style={{ fontSize: 16, marginBottom: 30 }}>
+            Just your name — we'll set up a research workspace with free credits so you can explore everything.
+          </p>
+          <form onSubmit={submit}>
+            <label htmlFor="demo-name">Your name</label>
+            <input id="demo-name" required autoFocus value={name} autoComplete="name"
+                   onChange={(e) => setName(e.target.value)} placeholder="Ada Lovelace"
+                   style={{ fontSize: 17, padding: "15px 17px", marginBottom: 16 }} />
+            {err && (
+              <div role="alert" className="card" style={{ borderColor: "rgba(255,107,107,.4)", color: "var(--danger)", fontSize: 14, padding: "10px 14px", marginBottom: 14 }}>{err}</div>
+            )}
+            <button className="btn btn-primary btn-lg" disabled={busy || !name.trim()} style={{ width: "100%" }}>
+              {busy ? <><span className="spinner" /> Preparing your atlas…</> : <>Enter Lacuna <span className="arrow">→</span></>}
+            </button>
+          </form>
+          <div className="row wrap" style={{ gap: 16, marginTop: 22 }}>
+            {["50 free credits", "7 open sources", "nothing to install"].map((t) => (
+              <span key={t} className="mono dim" style={{ fontSize: 12 }}><span className="teal">✓</span> {t}</span>
+            ))}
+          </div>
+          <div style={{ marginTop: 34 }}>
+            <Link to="/" className="dim mono" style={{ fontSize: 12 }}>← back to home</Link>
           </div>
         </div>
-      </main>
-    </>
+      </div>
+    </div>
+  );
+}
+
+function RealAuth() {
+  const [params] = useSearchParams();
+  const [mode, setMode] = useState(params.get("mode") === "signup" ? "signup" : "login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const { login, signup } = useAuth();
+  const navigate = useNavigate();
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setErr(""); setBusy(true);
+    try {
+      if (mode === "signup") await signup(email, password, name);
+      else await login(email, password);
+      navigate("/app");
+    } catch (e) {
+      setErr(e.message || "Something went wrong.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signup_ = mode === "signup";
+
+  return (
+    <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24 }}>
+      <div style={{ width: "100%", maxWidth: 420 }}>
+        <div style={{ marginBottom: 28, display: "flex", justifyContent: "center" }}>
+          <Logo />
+        </div>
+        <div className="card" style={{ padding: 30 }}>
+          <h2 style={{ fontSize: 26, marginBottom: 6 }}>
+            {signup_ ? "Start your first project" : "Welcome back"}
+          </h2>
+          <p className="dim" style={{ fontSize: 14, marginBottom: 22 }}>
+            {signup_ ? "50 credits on the house — enough to map a small corpus." : "Pick up where the question left off."}
+          </p>
+
+          <form onSubmit={submit}>
+            {signup_ && (
+              <div style={{ marginBottom: 14 }}>
+                <label>Name</label>
+                <input value={name} onChange={(e) => setName(e.target.value)}
+                       placeholder="Ada Lovelace" />
+              </div>
+            )}
+            <div style={{ marginBottom: 14 }}>
+              <label>Email</label>
+              <input type="email" required value={email}
+                     onChange={(e) => setEmail(e.target.value)} placeholder="you@lab.edu" />
+            </div>
+            <div style={{ marginBottom: 18 }}>
+              <label>Password</label>
+              <input type="password" required value={password}
+                     onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
+            </div>
+
+            {err && (
+              <div style={{ color: "var(--danger)", fontSize: 13.5, marginBottom: 14 }}>{err}</div>
+            )}
+
+            <button className="btn btn-primary" disabled={busy}
+                    style={{ width: "100%", justifyContent: "center" }}>
+              {busy ? "One moment…" : signup_ ? "Create account" : "Sign in"}
+            </button>
+          </form>
+
+          <div style={{ marginTop: 18, fontSize: 13.5 }} className="dim">
+            {signup_ ? "Already have an account? " : "New here? "}
+            <button
+              onClick={() => { setMode(signup_ ? "login" : "signup"); setErr(""); }}
+              style={{ background: "none", border: "none", color: "var(--teal)",
+                       cursor: "pointer", font: "inherit", padding: 0 }}>
+              {signup_ ? "Sign in" : "Create one"}
+            </button>
+          </div>
+        </div>
+
+        <div className="mono" style={{ textAlign: "center", marginTop: 18, fontSize: 12, color: "var(--ink-faint)" }}>
+          demo login — demo@lacuna.ai / research
+        </div>
+        <div style={{ textAlign: "center", marginTop: 10 }}>
+          <Link to="/" className="dim mono" style={{ fontSize: 12 }}>← back to home</Link>
+        </div>
+      </div>
+    </div>
   );
 }

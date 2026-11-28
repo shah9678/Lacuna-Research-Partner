@@ -1,217 +1,195 @@
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useNavigate, Link } from "react-router-dom";
 import Nav from "../components/Nav";
-import { ActionButton, Empty, SkeletonRows } from "../components/ui";
-import { useToast } from "../components/Toast";
 import { api } from "../api/client";
-
-/**
- * Project list.
- *
- * The previous version showed "loading…" and then a bare list of titles. Two
- * changes matter here: the empty state now teaches the product instead of
- * apologising for having no data, and each card carries a tiny generated
- * constellation so a list of projects reads as a set of *maps* rather than a
- * set of strings. The thumbnail is decorative and says so — it is seeded from
- * the project id, not from the real corpus, because fetching every project's
- * map to draw a 60px sketch would be absurd.
- */
+import { useAuth } from "../store/AuthContext";
 
 const EXAMPLES = [
-  { title: "Tau aggregation kinetics",
-    q: "What limits the rate of tau fibril nucleation in vivo?" },
-  { title: "Robustness under data scarcity",
-    q: "Do robust training objectives degrade more gracefully than standard ones when data is scarce?" },
-  { title: "Gut microbiome and sleep",
-    q: "How does gut microbiota composition affect sleep architecture?" },
+  { title: "Robustness under data scarcity", question: "Do robust training objectives degrade more gracefully than standard ones when labelled data is scarce?" },
+  { title: "Microplastics & gut health", question: "What is known about how microplastic exposure affects the human gut microbiome, and what hasn't been measured?" },
+  { title: "Sleep and memory in adolescents", question: "Which mechanisms linking sleep loss to memory consolidation in adolescents remain untested?" },
+  { title: "Perovskite solar stability", question: "Where are the gaps in long-term stability studies of perovskite solar cells under real outdoor conditions?" },
 ];
 
+function greeting() {
+  const h = new Date().getHours();
+  return h < 5 ? "Burning the midnight oil" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+}
+
 export default function Dashboard() {
-  const [projects, setProjects] = useState(null);
+  const { user } = useAuth();
+  const [projects, setProjects] = useState([]);
   const [title, setTitle] = useState("");
   const [question, setQuestion] = useState("");
   const [creating, setCreating] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState("");
   const navigate = useNavigate();
-  const toast = useToast();
 
   useEffect(() => {
-    api.projects().then(setProjects).catch((e) => {
-      toast.error("Could not load projects", e.message);
-      setProjects([]);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    api.projects().then(setProjects).catch((e) => setErr(e.message)).finally(() => setLoading(false));
   }, []);
 
-  const create = async (e) => {
-    e.preventDefault();
-    if (!title.trim()) return;
-    setCreating(true);
+  const create = async (e, preset) => {
+    e?.preventDefault();
+    const t = (preset?.title ?? title).trim();
+    if (!t) return;
+    setCreating(true); setErr("");
     try {
-      const p = await api.createProject(title.trim(), question.trim());
+      const p = await api.createProject(t, (preset?.question ?? question).trim());
       navigate(`/app/project/${p.id}`);
-    } catch (err) {
-      toast.error("Could not create project", err.message);
+    } catch (e2) {
+      setErr(e2.message || "Couldn't create the project.");
     } finally {
       setCreating(false);
     }
   };
 
-  const useExample = (ex) => { setTitle(ex.title); setQuestion(ex.q); };
+  const first = (user?.name || "").split(" ")[0] || "researcher";
 
   return (
     <>
       <Nav />
-      <main className="container" style={{ paddingBlock: "var(--s10) var(--s16)" }}>
-        <div className="grid stack-md" style={{
-          gridTemplateColumns: "1fr 380px", gap: "var(--s10)", alignItems: "start",
-        }}>
-          <div style={{ minWidth: 0 }}>
-            <div className="eyebrow" style={{ marginBottom: 10 }}>Your questions</div>
-            <h1 className="h-sect" style={{ marginBottom: "var(--s6)" }}>Projects</h1>
+      <main className="container" style={{ padding: "40px 28px 100px" }}>
+        {/* header */}
+        <section className="fade-up between wrap" style={{ alignItems: "flex-end", marginBottom: 40, gap: 24 }}>
+          <div>
+            <span className="eyebrow">Your atlas</span>
+            <h1 style={{ fontSize: "clamp(34px, 4.6vw, 54px)", marginTop: 14 }}>
+              {greeting()}, <span className="serif grad-text">{first}.</span>
+            </h1>
+            <p className="dim" style={{ fontSize: 17, marginTop: 10, marginBottom: 0 }}>What question are we chasing today?</p>
+          </div>
+          <div className="row" style={{ gap: 12 }}>
+            <Stat n={projects.length} l="projects" />
+            <Stat n={user?.credits ?? "—"} l="credits" c="var(--teal)" to="/billing" />
+          </div>
+        </section>
 
-            {projects === null ? (
-              <SkeletonRows rows={3} height={92} />
+        {err && <div role="alert" className="card" style={{ borderColor: "rgba(255,107,107,.4)", color: "var(--danger)", padding: "12px 16px", marginBottom: 20 }}>{err}</div>}
+
+        <div className="split-2" style={{ display: "grid", gridTemplateColumns: "1fr 400px", gap: 32, alignItems: "start" }}>
+          {/* projects */}
+          <div>
+            <div className="between" style={{ marginBottom: 16 }}>
+              <h2 style={{ fontSize: 22 }}>Projects</h2>
+              <span className="mono faint" style={{ fontSize: 12 }}>{projects.length} open</span>
+            </div>
+
+            {loading ? (
+              <div className="grid-2">{[0, 1].map((i) => <div key={i} className="skeleton" style={{ height: 210 }} />)}</div>
             ) : projects.length === 0 ? (
-              <div className="card" style={{ borderStyle: "dashed" }}>
-                <Empty icon="◎" title="Start with a question you already know well">
-                  That is the honest way to evaluate this. Point it at your own subfield —
-                  if the map matches what you already know, the parts that surprise you are
-                  worth a look. Pick an example on the right, or write your own.
-                </Empty>
+              <div className="card" style={{ borderStyle: "dashed", textAlign: "center", padding: "48px 28px" }}>
+                <Thumb seed={7} big />
+                <h3 style={{ fontSize: 22, margin: "18px 0 8px" }}>Your atlas is empty — for now.</h3>
+                <p className="dim" style={{ maxWidth: 420, margin: "0 auto 22px" }}>
+                  A project is one research question. Start one on the right, or try an example below to see the full loop in minutes.
+                </p>
+                <div className="row wrap" style={{ justifyContent: "center", gap: 8 }}>
+                  {EXAMPLES.slice(0, 3).map((ex) => (
+                    <button key={ex.title} className="btn btn-ghost btn-sm" disabled={creating} onClick={() => create(null, ex)}>
+                      {ex.title}
+                    </button>
+                  ))}
+                </div>
               </div>
             ) : (
-              <div className="grid stagger" style={{ gap: "var(--s3)" }}>
-                {projects.map((p) => (
-                  <ProjectCard key={p.id} project={p}
-                               onOpen={() => navigate(`/app/project/${p.id}`)} />
+              <div className="grid-2">
+                {projects.map((p, i) => (
+                  <button key={p.id} onClick={() => navigate(`/app/project/${p.id}`)}
+                          className="card card-hover fade-up"
+                          style={{ textAlign: "left", cursor: "pointer", padding: 0, overflow: "hidden", color: "inherit", font: "inherit", animationDelay: `${i * 60}ms` }}>
+                    <div style={{ height: 120, borderBottom: "1px solid var(--line)", position: "relative", overflow: "hidden" }}>
+                      <Thumb seed={p.id * 97 + 13} />
+                      <span className="mono" style={{ position: "absolute", left: 14, top: 12, fontSize: 11, color: "var(--ink-faint)" }}>
+                        #{String(p.id).padStart(3, "0")}
+                      </span>
+                    </div>
+                    <div style={{ padding: "16px 18px 18px" }}>
+                      <h3 style={{ fontSize: 18, marginBottom: 6 }}>{p.title}</h3>
+                      <p className="dim" style={{ fontSize: 13.5, margin: 0, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                        {p.question || "No question set yet."}
+                      </p>
+                      <div className="between" style={{ marginTop: 14 }}>
+                        <span className="mono faint" style={{ fontSize: 11 }}>opened {new Date(p.created_at).toLocaleDateString()}</span>
+                        <span className="teal" style={{ fontSize: 13 }}>Open →</span>
+                      </div>
+                    </div>
+                  </button>
                 ))}
               </div>
             )}
           </div>
 
-          <div className="card" style={{ position: "sticky", top: 90 }}>
-            <h2 style={{ fontSize: "var(--t-lg)", marginBottom: 4 }}>New project</h2>
-            <p className="dim" style={{ fontSize: "var(--t-base)", marginBottom: "var(--s5)" }}>
-              One project is one research question. Sharper questions make sharper maps —
-              a corpus spanning several subfields projects badly.
-            </p>
-
+          {/* create */}
+          <div className="card glow-border" style={{ position: "sticky", top: 90, padding: 26, borderRadius: "var(--r-lg)" }}>
+            <h3 style={{ fontSize: 21, marginBottom: 6 }}>New project</h3>
+            <p className="dim" style={{ fontSize: 14, marginBottom: 20 }}>Name the question you're chasing. Sharper is better.</p>
             <form onSubmit={create}>
-              <label style={{ marginBottom: "var(--s4)", display: "block" }}>
-                <span className="field-label">Title</span>
-                <input value={title} onChange={(e) => setTitle(e.target.value)}
-                       placeholder="Tau aggregation kinetics" maxLength={200} />
-              </label>
-              <label style={{ marginBottom: "var(--s5)", display: "block" }}>
-                <span className="field-label">Research question (optional)</span>
-                <textarea rows={3} value={question} onChange={(e) => setQuestion(e.target.value)}
-                          placeholder="What limits the rate of tau fibril nucleation in vivo?" />
-              </label>
-              <ActionButton className="btn btn-primary btn-block" busy={creating}
-                            busyLabel="Creating…" disabled={!title.trim()}>
-                Open project
-              </ActionButton>
+              <div style={{ marginBottom: 14 }}>
+                <label htmlFor="np-title">Title</label>
+                <input id="np-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Robustness under data scarcity" />
+              </div>
+              <div style={{ marginBottom: 18 }}>
+                <label htmlFor="np-q">Research question <span className="faint">(optional)</span></label>
+                <textarea id="np-q" rows={4} value={question} onChange={(e) => setQuestion(e.target.value)}
+                          placeholder="Do robust training objectives degrade more gracefully than standard ones when data is scarce?" />
+              </div>
+              <button className="btn btn-primary" disabled={creating || !title.trim()} style={{ width: "100%" }}>
+                {creating ? <><span className="spinner" /> Creating…</> : <>Open project <span className="arrow">→</span></>}
+              </button>
             </form>
-
-            <div style={{ marginTop: "var(--s6)", paddingTop: "var(--s5)", borderTop: "1px solid var(--line)" }}>
-              <div className="mono faint" style={{ fontSize: "var(--t-xs)", marginBottom: 10 }}>
-                OR START FROM AN EXAMPLE
-              </div>
-              <div className="stack gap2">
-                {EXAMPLES.map((ex) => (
-                  <button key={ex.title} type="button" onClick={() => useExample(ex)}
-                          className="card-hover" style={{
-                            textAlign: "left", cursor: "pointer", padding: "9px 12px",
-                            border: "1px solid var(--line)", borderRadius: "var(--r-sm)",
-                            background: "transparent", fontSize: "var(--t-base)",
-                          }}>
-                    {ex.title}
-                    <span className="dim" style={{ display: "block", fontSize: "var(--t-xs)", marginTop: 2 }}>
-                      {ex.q}
-                    </span>
-                  </button>
-                ))}
-              </div>
+            <hr className="divider" style={{ margin: "22px 0 16px" }} />
+            <div className="mono faint" style={{ fontSize: 11, letterSpacing: ".14em", marginBottom: 10 }}>OR START FROM AN EXAMPLE</div>
+            <div style={{ display: "grid", gap: 6 }}>
+              {EXAMPLES.map((ex) => (
+                <button key={ex.title} type="button" onClick={() => { setTitle(ex.title); setQuestion(ex.question); }}
+                        style={{ textAlign: "left", background: "transparent", border: "1px solid var(--line-soft)", borderRadius: 10, padding: "9px 12px", color: "var(--ink-dim)", fontSize: 13.5, cursor: "pointer", font: "inherit" }}
+                        onMouseEnter={(e) => (e.currentTarget.style.borderColor = "var(--teal)")}
+                        onMouseLeave={(e) => (e.currentTarget.style.borderColor = "var(--line-soft)")}>
+                  {ex.title}
+                </button>
+              ))}
             </div>
           </div>
         </div>
+
+        <p className="mono faint" style={{ fontSize: 12, marginTop: 40, textAlign: "center" }}>
+          Credits running low? <Link to="/billing" className="teal">Top up</Link> · every action shows its cost before you run it.
+        </p>
       </main>
     </>
   );
 }
 
-function ProjectCard({ project, onOpen }) {
-  const when = useMemo(() => {
-    if (!project.created_at) return "";
-    const d = new Date(project.created_at);
-    const days = Math.floor((Date.now() - d) / 86400000);
-    if (days === 0) return "today";
-    if (days === 1) return "yesterday";
-    if (days < 30) return `${days} days ago`;
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-  }, [project.created_at]);
-
-  return (
-    <button onClick={onOpen} className="card card-hover" style={{
-      textAlign: "left", cursor: "pointer", width: "100%",
-      display: "flex", gap: "var(--s5)", alignItems: "center",
-      padding: "var(--s5)",
-    }}>
-      <Constellation seed={project.id} />
-      <span style={{ minWidth: 0, flex: 1 }}>
-        <span className="display" style={{ fontSize: "var(--t-lg)", display: "block" }}>
-          {project.title}
-        </span>
-        <span className="dim" style={{
-          fontSize: "var(--t-base)", display: "block", marginTop: 4,
-          overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-        }}>
-          {project.question || "No question set yet."}
-        </span>
-        <span className="mono faint" style={{ fontSize: "var(--t-xs)", display: "block", marginTop: 8 }}>
-          opened {when}
-        </span>
-      </span>
-      <span aria-hidden="true" style={{ color: "var(--ink-ghost)", fontSize: 18, flex: "none" }}>›</span>
-    </button>
+function Stat({ n, l, c, to }) {
+  const inner = (
+    <div className="card" style={{ padding: "12px 18px", minWidth: 110 }}>
+      <div style={{ fontFamily: "var(--font-display)", fontSize: 26, fontWeight: 700, color: c }}>{n}</div>
+      <div className="mono faint" style={{ fontSize: 11 }}>{l}</div>
+    </div>
   );
+  return to ? <Link to={to}>{inner}</Link> : inner;
 }
 
-/**
- * A 64px sketch seeded from the project id — decorative, deterministic, and
- * never mistaken for data because it is too small to read as one.
- */
-function Constellation({ seed = "" }) {
-  const pts = useMemo(() => {
-    let h = 2166136261;
-    for (let i = 0; i < seed.length; i++) {
-      h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
-    }
-    const rand = () => {
-      h = Math.imul(h ^ (h >>> 15), 2246822507);
-      h = Math.imul(h ^ (h >>> 13), 3266489909);
-      return ((h ^= h >>> 16) >>> 0) / 4294967296;
-    };
-    return Array.from({ length: 9 }, () => ({
-      x: 8 + rand() * 48, y: 8 + rand() * 48, r: 1.6 + rand() * 2.6,
-    }));
-  }, [seed]);
-
+/** Seeded mini-constellation used as a project thumbnail. */
+function Thumb({ seed, big }) {
+  let s = seed || 1;
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const W = big ? 160 : 400, H = big ? 90 : 120;
+  const hue = Math.floor(r() * 4);
+  const pal = [["#35E0C4", "#6FB7FF"], ["#8B7CFF", "#FF7EA8"], ["#6FB7FF", "#5BE49B"], ["#35E0C4", "#8B7CFF"]][hue];
+  const gx = 0.3 + r() * 0.4, gy = 0.3 + r() * 0.4;
+  const pts = Array.from({ length: big ? 16 : 26 }, () => [r(), r()]).filter(([x, y]) => Math.hypot(x - gx, (y - gy) * 0.7) > 0.17);
   return (
-    <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"
-         style={{ flex: "none", borderRadius: "var(--r-sm)", background: "var(--bg-inset)",
-                  border: "1px solid var(--line)" }}>
-      {pts.map((a, i) => pts.slice(i + 1).map((b, j) => {
-        const d = Math.hypot(a.x - b.x, a.y - b.y);
-        return d < 24 ? (
-          <line key={`${i}-${j}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y}
-                stroke="#35E0C4" strokeOpacity={(1 - d / 24) * 0.32} strokeWidth="0.7" />
-        ) : null;
-      }))}
-      {pts.map((p, i) => (
-        <circle key={i} cx={p.x} cy={p.y} r={p.r}
-                fill={i % 4 === 0 ? "#F5B642" : "#35E0C4"} fillOpacity="0.75" />
+    <svg viewBox={`0 0 ${W} ${H}`} width={big ? 160 : "100%"} height={big ? 90 : "100%"} preserveAspectRatio="xMidYMid slice" aria-hidden="true"
+         style={{ display: "block", margin: big ? "0 auto" : 0, background: `radial-gradient(circle at ${gx * 100}% ${gy * 100}%, rgba(245,182,66,.16), transparent 40%), linear-gradient(135deg, #0D1428, #0A0F1E)` }}>
+      {pts.map(([x, y], i) => i > 0 && i % 2 === 0 && (
+        <line key={"l" + i} x1={x * W} y1={y * H} x2={pts[i - 1][0] * W} y2={pts[i - 1][1] * H} stroke={pal[0]} strokeOpacity=".22" />
       ))}
+      <circle cx={gx * W} cy={gy * H} r={big ? 14 : 18} fill="none" stroke="#F5B642" strokeOpacity=".6" strokeDasharray="2 4" />
+      <circle cx={gx * W} cy={gy * H} r="2.5" fill="#FFD98A" />
+      {pts.map(([x, y], i) => <circle key={i} cx={x * W} cy={y * H} r={i % 5 === 0 ? 2.8 : 1.8} fill={i % 3 ? pal[0] : pal[1]} opacity=".9" />)}
     </svg>
   );
 }

@@ -1,112 +1,68 @@
-"""OpenAlex — 250M+ works across every field, free, no key.
+"""OpenAlex — free, open catalogue of the global research system (250M+ works).
 
-This is the backbone of discovery. arXiv alone excluded biology, medicine,
-chemistry and the social sciences, which is where most grant money lives.
-
-OpenAlex also supplies two things arXiv cannot, both of which the gap map needs:
-citation counts (is this region quiet or merely new?) and a retraction flag.
+API: https://api.openalex.org/works?search=...  No key. Adding ``mailto``
+(OPENALEX_MAILTO) joins the faster "polite pool".
 """
 from __future__ import annotations
 
-import logging
-
 from ..config import get_settings
-from . import http
+from ._common import client, format_authors, make_paper, safe
 from .base import PaperResult
-
-log = logging.getLogger(__name__)
-settings = get_settings()
 
 _API = "https://api.openalex.org/works"
 
 
-def reconstruct_abstract(inverted_index: dict | None) -> str:
-    """OpenAlex ships abstracts as {word: [positions]} for copyright reasons."""
-    if not inverted_index:
+def reconstruct_abstract(inv: dict | None) -> str:
+    """Rebuild plain text from OpenAlex's ``abstract_inverted_index``."""
+    if not inv:
         return ""
-    length = max((p for positions in inverted_index.values() for p in positions), default=-1) + 1
-    words = [""] * length
-    for word, positions in inverted_index.items():
-        for position in positions:
-            if 0 <= position < length:
-                words[position] = word
-    return " ".join(w for w in words if w).strip()
+    positions: list[tuple[int, str]] = []
+    for word, idxs in inv.items():
+        for i in idxs or []:
+            positions.append((i, word))
+    return " ".join(w for _, w in sorted(positions))
 
 
-def _authors(work: dict, limit: int = 12) -> str:
-    names = [
-        (a.get("author") or {}).get("display_name", "")
-        for a in (work.get("authorships") or [])[:limit]
-    ]
-    return ", ".join(n for n in names if n)
+def parse(data: dict) -> list[PaperResult]:
+    out: list[PaperResult] = []
+    for w in data.get("results") or []:
+        title = w.get("title") or w.get("display_name") or ""
+        if not title:
+            continue
+        loc = w.get("primary_location") or {}
+        venue = ((loc.get("source") or {}).get("display_name")) or ""
+        oa = w.get("open_access") or {}
+        best = w.get("best_oa_location") or {}
+        topics = [k.get("display_name") for k in (w.get("keywords") or [])]
+        if not topics:
+            topics = [c.get("display_name") for c in (w.get("concepts") or [])[:5]]
+        if not topics:
+            topics = [t.get("display_name") for t in (w.get("topics") or [])[:4]]
+        native = str(w.get("id") or "").rsplit("/", 1)[-1]
+        out.append(make_paper(
+            source="openalex", native_id=native, title=title,
+            authors=format_authors([((a.get("author") or {}).get("display_name") or "")
+                                    for a in (w.get("authorships") or [])]),
+            year=w.get("publication_year") or 0,
+            url=w.get("doi") or loc.get("landing_page_url") or w.get("id") or "",
+            abstract=reconstruct_abstract(w.get("abstract_inverted_index")),
+            topics=topics, doi=w.get("doi") or "", venue=venue,
+            citations=w.get("cited_by_count") or 0,
+            pdf_url=best.get("pdf_url") or (oa.get("oa_url") if oa.get("is_oa") else "") or "",
+            open_access=bool(oa.get("is_oa")),
+        ))
+    return out
 
 
-def _venue(work: dict) -> str:
-    source = ((work.get("primary_location") or {}).get("source") or {})
-    return source.get("display_name") or ""
+async def fetch(query: str, limit: int = 10) -> list[PaperResult]:
+    params = {"search": query, "per-page": max(1, min(limit, 50))}
+    mailto = get_settings().openalex_mailto
+    if mailto:
+        params["mailto"] = mailto
+    async with client() as c:
+        resp = await c.get(_API, params=params)
+        resp.raise_for_status()
+        return parse(resp.json())[:limit]
 
 
-def _best_url(work: dict) -> str:
-    oa = (work.get("best_oa_location") or {})
-    return (
-        oa.get("landing_page_url")
-        or (work.get("primary_location") or {}).get("landing_page_url")
-        or work.get("doi")
-        or work.get("id")
-        or ""
-    )
-
-
-def _to_paper(work: dict) -> PaperResult:
-    doi = (work.get("doi") or "").replace("https://doi.org/", "")
-    oa = work.get("open_access") or {}
-    return PaperResult(
-        external_id=(work.get("id") or "").rsplit("/", 1)[-1],
-        doi=doi,
-        title=work.get("display_name") or work.get("title") or "",
-        authors=_authors(work),
-        year=int(work.get("publication_year") or 0),
-        source="openalex",
-        url=_best_url(work),
-        abstract=reconstruct_abstract(work.get("abstract_inverted_index")),
-        topics=[
-            t.get("display_name", "")
-            for t in (work.get("topics") or [])[:4]
-            if t.get("display_name")
-        ],
-        venue=_venue(work),
-        citation_count=int(work.get("cited_by_count") or 0),
-        is_retracted=bool(work.get("is_retracted")),
-        is_open_access=bool(oa.get("is_oa")),
-    )
-
-
-_FIELDS = ",".join([
-    "id", "doi", "display_name", "publication_year", "cited_by_count",
-    "authorships", "abstract_inverted_index", "primary_location", "topics",
-    "is_retracted", "open_access", "best_oa_location", "type",
-])
-
-
-class OpenAlexProvider:
-    name = "openalex"
-
-    async def search_papers(self, query: str, limit: int = 15) -> list[PaperResult]:
-        params = {
-            "search": query,
-            "per-page": min(max(limit, 1), 50),
-            "select": _FIELDS,
-            # Reviews and editorials crowd out primary research and distort the
-            # density map — a survey sits in the centre of everything.
-            "filter": "type:article,is_retracted:false",
-            "sort": "relevance_score:desc",
-        }
-        if settings.contact_email:
-            params["mailto"] = settings.contact_email
-        try:
-            resp = await http.get(_API, params=params)
-            data = resp.json()
-        except Exception as exc:
-            log.warning("OpenAlex search failed: %s", exc)
-            return []
-        return [_to_paper(w) for w in data.get("results", [])]
+search_papers = safe(fetch)
